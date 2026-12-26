@@ -1,21 +1,41 @@
-from itertools import count
+import os
+from contextlib import asynccontextmanager
 
+import psycopg
 from fastapi import FastAPI, HTTPException
+from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
-app = FastAPI()
-tasks: dict[int, dict] = {}
-ids = count(1)
+
+def query(sql: str, params: tuple = ()) -> list[dict]:
+    with psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row) as conn:
+        cur = conn.execute(sql, params)
+        return cur.fetchall() if cur.description else []
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    query(
+        "CREATE TABLE IF NOT EXISTS tasks ("
+        "id SERIAL PRIMARY KEY, "
+        "title TEXT NOT NULL, "
+        "completed BOOLEAN NOT NULL DEFAULT FALSE)"
+    )
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
 
 
 class NewTask(BaseModel):
     title: str = Field(min_length=1)
 
 
-def find(task_id: int) -> dict:
-    if task_id not in tasks:
+def one(sql: str, params: tuple) -> dict:
+    rows = query(sql, params)
+    if not rows:
         raise HTTPException(status_code=404, detail="Task not found")
-    return tasks[task_id]
+    return rows[0]
 
 
 @app.get("/health")
@@ -25,24 +45,19 @@ def health():
 
 @app.get("/api/tasks")
 def list_tasks():
-    return list(tasks.values())
+    return query("SELECT * FROM tasks ORDER BY id")
 
 
 @app.post("/api/tasks", status_code=201)
 def create_task(new: NewTask):
-    task = {"id": next(ids), "title": new.title, "completed": False}
-    tasks[task["id"]] = task
-    return task
+    return one("INSERT INTO tasks (title) VALUES (%s) RETURNING *", (new.title,))
 
 
 @app.patch("/api/tasks/{task_id}")
 def complete_task(task_id: int):
-    task = find(task_id)
-    task["completed"] = True
-    return task
+    return one("UPDATE tasks SET completed = TRUE WHERE id = %s RETURNING *", (task_id,))
 
 
 @app.delete("/api/tasks/{task_id}", status_code=204)
 def delete_task(task_id: int):
-    find(task_id)
-    del tasks[task_id]
+    one("DELETE FROM tasks WHERE id = %s RETURNING id", (task_id,))
