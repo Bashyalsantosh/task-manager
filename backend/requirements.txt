@@ -3,4 +3,3 @@ uvicorn
 pytest
 httpx2
 psycopg[binary]
-psycopg[binary]
