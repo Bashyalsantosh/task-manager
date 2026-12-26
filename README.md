@@ -4,3 +4,7 @@
 See [architecture](docs/architecture.md).
 
 **Status:** In progress
+
+## Setup
+
+Coming soon.
